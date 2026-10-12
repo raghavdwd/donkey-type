@@ -34,12 +34,6 @@ const TimeWordsConfigModal = ({
   onClose: () => void
 }) => {
   /*
-   * If the modal is not open, render nothing.
-   * This is an early return pattern for conditional rendering.
-   */
-  if (!isOpen) return null
-
-  /*
    * Read the current configuration and update actions from the store.
    *
    * config: Current mode, time/word amounts, and units
@@ -67,19 +61,18 @@ const TimeWordsConfigModal = ({
     config.mode === 'words' ? 'words' : 'time',
   )
 
-  /*
-   * Local state for the custom time and word input fields.
-   * These are stored as strings because input fields work with strings.
-   * They're initialized with the current config values.
-   * We use local state to avoid writing bad values to the store
-   * (e.g., if the user types non-numeric characters).
-   */
   const [localTimeAmount, setLocalTimeAmount] = React.useState(
     config.timeAmount.toString(),
   )
   const [localWordsAmount, setLocalWordsAmount] = React.useState(
     config.wordsAmount.toString(),
   )
+
+  /*
+   * If the modal is not open, render nothing.
+   * This is an early return pattern for conditional rendering.
+   */
+  if (!isOpen) return null
 
   /*
    * handleCustomTimeSubmit

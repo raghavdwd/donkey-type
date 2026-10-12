@@ -1,5 +1,5 @@
 import React from 'react'
-import { Timer, Type, Sparkles } from 'lucide-react'
+import { Timer, Type, Sparkles, Infinity as InfinityIcon, Play } from 'lucide-react'
 import useStore from '../store'
 import { featureFlags } from '../lib/feature-flags'
 
@@ -22,13 +22,15 @@ const ConfigModal = ({
   } = useStore()
 
   const [selectedTab, setSelectedTab] = React.useState<
-    'time' | 'words' | 'punctuation'
+    'time' | 'words' | 'punctuation' | 'zen'
   >(
     config.mode === 'words'
       ? 'words'
       : config.mode === 'punctuation' && featureFlags.punctuationMode
         ? 'punctuation'
-        : 'time',
+        : config.mode === 'zen' && featureFlags.zen
+          ? 'zen'
+          : 'time',
   )
 
   const [localTimeAmount, setLocalTimeAmount] = React.useState(
@@ -81,6 +83,11 @@ const ConfigModal = ({
     onClose()
   }
 
+  const handleZenApply = () => {
+    changeMode('zen')
+    onClose()
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80 backdrop-blur-sm animate-in fade-in duration-200"
@@ -128,6 +135,19 @@ const ConfigModal = ({
             >
               <Sparkles className="w-3.5 h-3.5" />
               Punctuation
+            </button>
+          )}
+          {featureFlags.zen && (
+            <button
+              onClick={() => setSelectedTab('zen')}
+              className={`inline-flex items-center gap-1.5 pb-2 px-1 font-mono transition-colors ${
+                selectedTab === 'zen'
+                  ? 'text-brand border-b-2 border-brand'
+                  : 'text-text-muted hover:text-text'
+              }`}
+            >
+              <InfinityIcon className="w-3.5 h-3.5" />
+              Zen
             </button>
           )}
         </div>
@@ -373,6 +393,35 @@ const ConfigModal = ({
                 className="w-full py-2 bg-brand text-bg rounded-lg font-bold hover:bg-brand/80 transition-colors"
               >
                 Start Punctuation Mode
+              </button>
+            </div>
+          )}
+
+          {selectedTab === 'zen' && featureFlags.zen && (
+            <div className="flex flex-col gap-4">
+              <div className="bg-bg-secondary/60 p-4 rounded-xl border border-neutral-800 flex flex-col gap-2.5 text-sm font-mono">
+                <div className="flex items-center gap-2 text-brand font-bold">
+                  <InfinityIcon className="w-4 h-4" />
+                  <span>Zen Mode</span>
+                </div>
+                <p className="text-text-muted leading-relaxed text-xs">
+                  Infinite typing practice without time or word count pressure.
+                  Flow at your own pace, pause whenever you need, and stop anytime to review your stats.
+                </p>
+                <div className="grid grid-cols-2 gap-2 pt-2 text-[11px] text-text-muted border-t border-neutral-800">
+                  <div>✨ Infinite word stream</div>
+                  <div>⏸️ Pause / Continue</div>
+                  <div>⏹️ Stop to save stats</div>
+                  <div>⌨️ Esc / Shift+↵ shortcuts</div>
+                </div>
+              </div>
+
+              <button
+                onClick={handleZenApply}
+                className="w-full py-2.5 bg-brand text-bg rounded-lg font-bold hover:bg-brand/80 transition-colors flex items-center justify-center gap-2"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                Start Zen Mode
               </button>
             </div>
           )}

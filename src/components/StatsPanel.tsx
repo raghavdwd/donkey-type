@@ -305,7 +305,13 @@ export default function StatsPanel({ onRestart }: { onRestart: () => void }) {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="bg-bg-secondary/50 p-5 rounded-xl border border-neutral-800 flex flex-col">
               <span className="text-text-muted font-mono text-xs uppercase tracking-widest mb-1">test type</span>
-              <span className="text-xl font-bold text-text truncate">{lastResult?.mode} {lastResult?.timeAmount || lastResult?.wordsAmount}</span>
+              <span className="text-xl font-bold text-text truncate">
+                {lastResult?.mode === 'zen'
+                  ? 'zen (infinite)'
+                  : lastResult?.mode === 'punctuation'
+                    ? `punctuation (${lastResult?.punctuationDensity || 'medium'})`
+                    : `${lastResult?.mode} ${lastResult?.mode === 'time' ? `${lastResult?.timeAmount}${lastResult?.timeUnit || 's'}` : `${lastResult?.wordsAmount} ${lastResult?.wordUnit || 'w'}`}`}
+              </span>
             </div>
             <div className="bg-bg-secondary/50 p-5 rounded-xl border border-neutral-800 flex flex-col">
               <span className="text-text-muted font-mono text-xs uppercase tracking-widest mb-1">raw wpm</span>

@@ -3,6 +3,7 @@ import TypingArea from './components/TypingArea'
 import Header from './components/Header'
 import StatsPanel from './components/StatsPanel'
 import HistoryModal from './components/HistoryModal'
+import ZenControls from './components/ZenControls'
 import useStore from './store'
 import { getRandomWords, onWordsLoaded } from './lib/word-list'
 import { getHindiText } from './lib/hindi-text'
@@ -14,7 +15,11 @@ import {
 
 function App() {
   const [isTyping, setIsTyping] = useState(false)
+  const [isPaused, setIsPaused] = useState(false)
   const [isFinished, setIsFinished] = useState(false)
+
+  const isPausedRef = useRef(false)
+  isPausedRef.current = isPaused
 
   const {
     config,
@@ -40,12 +45,14 @@ function App() {
       } else {
         generateWordCount = Math.ceil(config.wordsAmount / 5) + 5
       }
+    } else if (config.mode === 'zen') {
+      generateWordCount = 120
     }
 
     if (config.mode === 'punctuation') {
       const text = await getPunctuationText(config.punctuationDensity)
       setCurrentText(text)
-    } else if (config.ghostMode) {
+    } else if (config.ghostMode && config.mode !== 'zen') {
       const bestRun = getBestGhostRun()
       if (bestRun && bestRun.textUsed) {
         setCurrentText(bestRun.textUsed)
@@ -76,6 +83,8 @@ function App() {
 
     reset()
     setIsTyping(false)
+    setIsPaused(false)
+    isPausedRef.current = false
     setIsFinished(false)
     if (timerRef.current) clearInterval(timerRef.current)
   }, [
@@ -118,9 +127,27 @@ function App() {
     })
   }, [initGame])
 
+  const appendMoreWords = useCallback(async () => {
+    if (config.language === 'hindi') {
+      const newText = await getHindiText()
+      setCurrentText(currentText ? `${currentText} ${newText}` : newText)
+    } else {
+      const newWords = getRandomWords(60, config.difficulty, config.language)
+      if (newWords.length > 0) {
+        setCurrentText(
+          currentText
+            ? `${currentText} ${newWords.join(' ')}`
+            : newWords.join(' '),
+        )
+      }
+    }
+  }, [config.difficulty, config.language, currentText, setCurrentText])
+
   const finishTest = useCallback(() => {
     if (timerRef.current) clearInterval(timerRef.current)
     setIsTyping(false)
+    setIsPaused(false)
+    isPausedRef.current = false
     setIsFinished(true)
     const { saveTestResult } = useStore.getState()
     saveTestResult()
@@ -129,9 +156,13 @@ function App() {
   const handleStartTyping = useCallback(() => {
     if (!isTyping && !isFinished && !isHistoryOpen) {
       setIsTyping(true)
+      setIsPaused(false)
+      isPausedRef.current = false
 
       // The timer ticks once per second and owns the countdown for time mode.
       timerRef.current = window.setInterval(() => {
+        if (isPausedRef.current) return
+
         useStore.setState((state) => {
           const shouldTimeOut =
             state.config.mode === 'time' ||
@@ -162,24 +193,34 @@ function App() {
     }
   }, [isTyping, isFinished, finishTest, isHistoryOpen])
 
+  const handleTogglePause = useCallback(() => {
+    if (!isTyping || isFinished || isHistoryOpen) return
+    setIsPaused((prev) => {
+      const next = !prev
+      isPausedRef.current = next
+      return next
+    })
+  }, [isTyping, isFinished, isHistoryOpen])
+
   // Subscribes to typing progress to end word/char-based modes early
   useEffect(() => {
     if (!isTyping) return
 
     if (
-      (config.mode === 'words') ||
-      (config.mode === 'punctuation' && config.punctuationEndMode === 'words')
+      config.mode === 'words' ||
+      (config.mode === 'punctuation' &&
+        config.punctuationEndMode === 'words')
     ) {
       if (
         config.wordUnit === 'chars' &&
         stats.typedCharCount >= config.wordsAmount
       ) {
-        finishTest()
+        setTimeout(() => finishTest(), 0)
       } else if (
         config.wordUnit === 'words' &&
         stats.wordCount >= config.wordsAmount
       ) {
-        finishTest()
+        setTimeout(() => finishTest(), 0)
       }
     }
   }, [
@@ -198,6 +239,7 @@ function App() {
       if (e.key === 'Tab') {
         e.preventDefault()
         initGame()
+        return
       }
     }
     window.addEventListener('keydown', handleKeyDown)
@@ -206,26 +248,39 @@ function App() {
 
   return (
     <main
-      className={`h-screen w-full flex flex-col items-center bg-bg text-text selection:bg-brand/30 transition-colors duration-300 ${isTyping ? 'typing-active' : ''}`}
+      className={`h-screen w-full flex flex-col items-center bg-bg text-text selection:bg-brand/30 transition-colors duration-300 ${isTyping && !isPaused ? 'typing-active' : ''}`}
     >
       <div className="w-full max-w-6xl px-4 sm:px-8 flex flex-col h-full">
         <Header />
       </div>
 
       <div
-        className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/3 w-full max-w-5xl px-4 sm:px-8 flex flex-col items-center ${keyboard.display ? 'gap-25' : 'gap-18'}`}
+        className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/3 w-full max-w-5xl px-4 sm:px-8 flex flex-col items-center ${keyboard.display ? 'gap-12 sm:gap-16' : 'gap-8'}`}
       >
         {isFinished ? (
           <StatsPanel onRestart={initGame} />
         ) : (
           <>
-            {currentText && (
-              <TypingArea
-                text={currentText}
-                onStart={handleStartTyping}
-                onFinish={finishTest}
-              />
-            )}
+            <div className="flex w-full flex-col gap-6">
+              {config.mode === 'zen' && (
+                <ZenControls
+                  isTyping={isTyping}
+                  isPaused={isPaused}
+                />
+              )}
+              {currentText && (
+                <TypingArea
+                  text={currentText}
+                  onStart={handleStartTyping}
+                  onFinish={finishTest}
+                  isPaused={isPaused}
+                  onTogglePause={handleTogglePause}
+                  onStop={finishTest}
+                  onNeedMoreWords={appendMoreWords}
+                />
+              )}
+            </div>
+
             {/* Keyboard is only shown when the test is active and not finished.
              * also user can disable it in the settings.
              */}

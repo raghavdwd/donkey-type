@@ -1,11 +1,13 @@
 /*
  * Core typing test component. Handles: text display with color-coded chars,
  * keyboard input with typo detection, sound feedback, ghost mode replay,
- * smart scrolling, click-to-focus overlay, and Hindi grapheme support.
+ * smart scrolling, click-to-focus overlay, paused overlay for Zen mode,
+ * infinite word stream handling, and Hindi grapheme support.
  */
 
 import React, { useEffect, useRef, useCallback, useState, useMemo } from 'react'
 import clsx from 'clsx'
+import { Pause } from 'lucide-react'
 import useStore from '../store'
 import { playKeySound } from '../lib/audio'
 
@@ -16,9 +18,22 @@ interface IProps extends Omit<
   text: string
   onStart: () => void
   onFinish: () => void
+  isPaused?: boolean
+  onTogglePause?: () => void
+  onStop?: () => void
+  onNeedMoreWords?: () => void
 }
 
-const TypingArea = ({ text, onStart, onFinish, ...props }: IProps) => {
+const TypingArea = ({
+  text,
+  onStart,
+  onFinish,
+  isPaused = false,
+  onTogglePause,
+  onStop,
+  onNeedMoreWords,
+  ...props
+}: IProps) => {
   const [currWordIndex, setCurrWordIndex] = React.useState(0)
   const [currLetterIndex, setCurrLetterIndex] = React.useState(0)
   const [typos, setTypos] = React.useState(new Set<`${number},${number}`>())
@@ -33,13 +48,16 @@ const TypingArea = ({ text, onStart, onFinish, ...props }: IProps) => {
   const [translateY, setTranslateY] = useState(0)
   const { config, incrStat, recordKeystroke, getBestGhostRun } = useStore()
 
+  const prevTextRef = useRef<string>('')
+
+  const isZenMode = config.mode === 'zen'
+
   const ghostRun = useMemo(
-    () => (config.ghostMode ? getBestGhostRun() : null),
-    [config.ghostMode, getBestGhostRun],
+    () => (config.ghostMode && !isZenMode ? getBestGhostRun() : null),
+    [config.ghostMode, isZenMode, getBestGhostRun],
   )
 
   const totalTypedChars = useRef(0)
-
   const audioCtx = useRef<AudioContext | null>(null)
 
   // Synthetic beep sounds via Web Audio API oscillators.
@@ -49,9 +67,11 @@ const TypingArea = ({ text, onStart, onFinish, ...props }: IProps) => {
       if (!config.soundEnabled) return
 
       try {
-         if (!audioCtx.current) {
+        if (!audioCtx.current) {
           const AudioCtor =
-            window.AudioContext || (window as any).webkitAudioContext
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext: typeof AudioContext })
+              .webkitAudioContext
           audioCtx.current = new AudioCtor({ latencyHint: 'interactive' })
         }
 
@@ -67,7 +87,7 @@ const TypingArea = ({ text, onStart, onFinish, ...props }: IProps) => {
         osc.connect(gainNode)
         gainNode.connect(ctx.destination)
 
-        // Play immediately — no latency offset (that would add delay).
+        // Play immediately — no latency offset.
         const when = ctx.currentTime
 
         if (isError) {
@@ -98,7 +118,7 @@ const TypingArea = ({ text, onStart, onFinish, ...props }: IProps) => {
     [config.soundEnabled],
   )
 
-  const words = text.split(' ')
+  const words = useMemo(() => text.split(' '), [text])
 
   // Intl.Segmenter for grapheme clusters (needed for Devanagari/Hindi support).
   const segmenter = useMemo(
@@ -115,9 +135,18 @@ const TypingArea = ({ text, onStart, onFinish, ...props }: IProps) => {
     )
   }, [words, segmenter])
 
+  // Request more words dynamically in Zen mode before running out
+  useEffect(() => {
+    if (isZenMode && onNeedMoreWords) {
+      if (wordGraphemes.length - currWordIndex <= 25) {
+        onNeedMoreWords()
+      }
+    }
+  }, [currWordIndex, wordGraphemes.length, isZenMode, onNeedMoreWords])
+
   // Ghost mode: animates a blue caret at the pace of the user's best previous run.
   useEffect(() => {
-    if (testStartTime.current > 0 && ghostRun && ghostRun.keystrokes) {
+    if (testStartTime.current > 0 && ghostRun && ghostRun.keystrokes && !isPaused) {
       let currentIdx = 0
 
       const runGhost = () => {
@@ -157,10 +186,22 @@ const TypingArea = ({ text, onStart, onFinish, ...props }: IProps) => {
         if (ghostTimerRef.current) cancelAnimationFrame(ghostTimerRef.current)
       }
     }
-  }, [testStartTime.current, ghostRun, wordGraphemes])
+  }, [ghostRun, wordGraphemes, isPaused])
 
-  // Reset all state when text changes (new test).
+  // Handle text changes: reset state if new text, or preserve state if appending in Zen mode.
   useEffect(() => {
+    const isAppended =
+      prevTextRef.current.length > 0 &&
+      text.startsWith(prevTextRef.current) &&
+      text.length > prevTextRef.current.length
+
+    prevTextRef.current = text
+
+    if (isAppended) {
+      // Don't reset state when words were simply appended in Zen mode
+      return
+    }
+
     setCurrWordIndex(0)
     setCurrLetterIndex(0)
     setTypos(new Set())
@@ -176,6 +217,13 @@ const TypingArea = ({ text, onStart, onFinish, ...props }: IProps) => {
     }, 100)
     return () => clearTimeout(focusTimer)
   }, [text])
+
+  // Focus container when unpausing
+  useEffect(() => {
+    if (!isPaused) {
+      containerRef.current?.focus()
+    }
+  }, [isPaused])
 
   // Global click handler: focus typing area unless clicking interactive elements.
   useEffect(() => {
@@ -214,6 +262,29 @@ const TypingArea = ({ text, onStart, onFinish, ...props }: IProps) => {
   }, [currWordIndex, translateY])
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    // Check Zen mode shortcuts
+    if (isZenMode) {
+      if (e.key === 'Escape' && onTogglePause) {
+        e.preventDefault()
+        onTogglePause()
+        return
+      }
+      if (e.key === 'Enter' && e.shiftKey && onStop) {
+        e.preventDefault()
+        onStop()
+        return
+      }
+    }
+
+    // If test is paused, ignore typing unless unpausing with Space/Esc
+    if (isPaused) {
+      if ((e.key === ' ' || e.key === 'Escape') && onTogglePause) {
+        e.preventDefault()
+        onTogglePause()
+      }
+      return
+    }
+
     // Ignore browser shortcut modifiers.
     if (e.ctrlKey || e.metaKey || e.altKey) return
 
@@ -262,6 +333,15 @@ const TypingArea = ({ text, onStart, onFinish, ...props }: IProps) => {
       }
 
       if (currWordIndex === wordGraphemes.length - 1) {
+        if (isZenMode) {
+          onNeedMoreWords?.()
+          setCurrWordIndex((prev) => prev + 1)
+          setCurrLetterIndex(0)
+          totalTypedChars.current += 1
+          incrStat('wordCount')
+          e.preventDefault()
+          return
+        }
         onFinish()
         return
       }
@@ -305,6 +385,7 @@ const TypingArea = ({ text, onStart, onFinish, ...props }: IProps) => {
       e.preventDefault()
     }
   }
+
   return (
     <div
       ref={containerRef}
@@ -321,13 +402,16 @@ const TypingArea = ({ text, onStart, onFinish, ...props }: IProps) => {
     >
       <div
         ref={wordsContainerRef}
-        className="flex flex-wrap transition-transform duration-300 ease-out w-full gap-x-4 gap-y-4"
+        className={clsx(
+          'flex flex-wrap transition-transform duration-300 ease-out w-full gap-x-4 gap-y-4',
+          isPaused && 'filter blur-[3px] opacity-40 transition-all duration-200',
+        )}
         style={{ transform: `translateY(-${translateY}px)` }}
       >
         {wordGraphemes.map((wordChars, widx) => {
           const isCurrWord = widx === currWordIndex
           const isPastWord = widx < currWordIndex
-          const isGhostWord = config.ghostMode && widx === ghostWordIndex
+          const isGhostWord = config.ghostMode && !isZenMode && widx === ghostWordIndex
 
           return (
             <div
@@ -357,12 +441,13 @@ const TypingArea = ({ text, onStart, onFinish, ...props }: IProps) => {
                     {char}
 
                     {/* Yellow blinking user caret */}
-                    {isFocused && isCurrWord && lidx === currLetterIndex && (
+                    {isFocused && !isPaused && isCurrWord && lidx === currLetterIndex && (
                       <div className="absolute -left-px top-1 bottom-1 w-0.75 bg-brand animate-blink rounded-full shadow-[0_0_8px_rgba(234,179,8,0.5)] z-30" />
                     )}
 
                     {/* Semi-transparent blue ghost caret */}
                     {config.ghostMode &&
+                      !isZenMode &&
                       isGhostWord &&
                       lidx === ghostLetterIndex && (
                         <div className="absolute -left-px top-1 bottom-1 w-0.75 bg-blue-500/50 rounded-full shadow-[0_0_8px_rgba(59,130,246,0.3)] z-20" />
@@ -387,6 +472,7 @@ const TypingArea = ({ text, onStart, onFinish, ...props }: IProps) => {
 
               {/* End-of-word caret (past all chars, waiting for space) */}
               {isFocused &&
+                !isPaused &&
                 isCurrWord &&
                 currLetterIndex >= wordChars.length && (
                   <div className="absolute -right-[2px] top-1 bottom-1 w-[3px] bg-brand animate-blink rounded-full shadow-[0_0_8px_rgba(234,179,8,0.5)] z-30" />
@@ -394,6 +480,7 @@ const TypingArea = ({ text, onStart, onFinish, ...props }: IProps) => {
 
               {/* Ghost end-of-word caret */}
               {config.ghostMode &&
+                !isZenMode &&
                 isGhostWord &&
                 ghostLetterIndex >= wordChars.length && (
                   <div className="absolute -right-[2px] top-1 bottom-1 w-[3px] bg-blue-500/50 rounded-full shadow-[0_0_8px_rgba(59,130,246,0.3)] z-20" />
@@ -403,8 +490,24 @@ const TypingArea = ({ text, onStart, onFinish, ...props }: IProps) => {
         })}
       </div>
 
+      {/* Paused overlay for Zen Mode */}
+      {isPaused && (
+        <div
+          onClick={() => onTogglePause?.()}
+          className="absolute inset-0 z-50 cursor-pointer flex flex-col items-center justify-center bg-bg/50 backdrop-blur-[2px] transition-all animate-in fade-in duration-200"
+        >
+          <div className="bg-bg-secondary/90 px-6 py-3 rounded-xl border border-neutral-700/80 shadow-2xl text-text font-mono flex items-center gap-3">
+            <Pause className="w-5 h-5 text-brand" />
+            <span className="text-sm font-bold text-text">Paused</span>
+            <span className="text-text-muted text-xs hidden sm:inline">
+              — Click or press <kbd className="px-1.5 py-0.5 rounded bg-neutral-800 text-brand border border-neutral-700">Space</kbd> / <kbd className="px-1.5 py-0.5 rounded bg-neutral-800 text-brand border border-neutral-700">Esc</kbd> to continue
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Unfocused overlay */}
-      {!isFocused && (
+      {!isFocused && !isPaused && (
         <div className="absolute inset-0 z-50 cursor-text flex items-center justify-center bg-bg/40 backdrop-blur-[2px] transition-all">
           <div className="bg-bg-secondary px-6 py-3 rounded-lg border border-neutral-700 shadow-xl text-text font-sans flex items-center gap-3">
             <span className="animate-pulse">

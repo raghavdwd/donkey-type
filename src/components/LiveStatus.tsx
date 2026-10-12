@@ -10,7 +10,7 @@ export default function LiveStatus() {
 
   return (
     <div
-      className="font-mono text-sm sm:text-base  flex items-center gap-3 sm:gap-5 tabular-nums"
+      className="font-mono text-sm sm:text-base flex items-center gap-3 sm:gap-5 tabular-nums"
       aria-live="polite"
     >
       <Stat label="wpm" value={calcWPM()} accent />
@@ -25,6 +25,15 @@ export default function LiveStatus() {
             <Stat label="left" value={getTimeLeft(config, stats.secElapsed)} />
           </>
         )}
+      {config.mode === 'zen' && stats.secElapsed > 0 && (
+        <>
+          <Divider />
+          <Stat
+            label="time"
+            value={`${Math.floor(stats.secElapsed / 60)}:${(stats.secElapsed % 60).toString().padStart(2, '0')}`}
+          />
+        </>
+      )}
     </div>
   )
 }
